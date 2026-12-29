@@ -1,0 +1,20 @@
+{
+  "name": "securelens-test-project",
+  "version": "1.0.0",
+  "description": "Standalone intentionally vulnerable Node.js/Express static scanning fixture for testing SecureLens and Semgrep rules. DO NOT EXECUTE OR DEPLOY.",
+  "main": "src/app.js",
+  "private": true,
+  "scripts": {
+    "syntax-check": "node --check src/app.js && node --check src/hardcoded-secrets.js && node --check src/sql-injection.js && node --check src/command-injection.js && node --check src/xss.js && node --check src/eval-injection.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "express-session": "^1.18.0",
+    "jsonwebtoken": "^9.0.2",
+    "mysql2": "^3.11.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "license": "UNLICENSED"
+}

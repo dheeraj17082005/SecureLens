@@ -1,0 +1,207 @@
+rules:
+  # ----------------------------------------------------------------------------
+  # 1. SQL Injection via Taint Flow (mysql2 / mysql2/promise)
+  # Fills the Semgrep OSS gap where p/default misses mysql2 createConnection ->
+  # intermediate variable -> db.query(query, cb) concatenation flows.
+  # Parameterized queries (?) with literal SQL strings are NOT flagged.
+  # ----------------------------------------------------------------------------
+  - id: securelens-sqli-mysql2-taint
+    languages: [javascript, typescript]
+    mode: taint
+    severity: ERROR
+    message: >-
+      User-controlled input flows into a dynamically constructed SQL query
+      passed to a mysql2 query method. Use parameterized queries (placeholders
+      such as ? with a parameter array) instead of string concatenation or
+      template interpolation.
+    metadata:
+      category: security
+      technology:
+        - nodejs
+        - mysql2
+        - express
+      cwe:
+        - "CWE-89: Improper Neutralization of Special Elements used in an SQL Command ('SQL Injection')"
+      owasp:
+        - A03:2021 - Injection
+      confidence: HIGH
+    pattern-sources:
+      - pattern: req.query
+      - pattern: req.query.$PARAM
+      - pattern: req.body
+      - pattern: req.body.$PARAM
+      - pattern: req.params
+      - pattern: req.params.$PARAM
+      - pattern: req.headers.$PARAM
+    pattern-propagators:
+      - pattern: $A + $B
+        from: $B
+        to: $A
+      - pattern: $STR = $A + $B
+        from: $B
+        to: $STR
+      - pattern: $STR = `...${$X}...`
+        from: $X
+        to: $STR
+    pattern-sanitizers:
+      - pattern: $DB.escape(...)
+      - pattern: mysql.escape(...)
+      - pattern: mysql.escapeId(...)
+      - pattern: parseInt(...)
+      - pattern: Number(...)
+    pattern-sinks:
+      - pattern-either:
+          - patterns:
+              - pattern-inside: |
+                  $MYSQL = require('mysql2');
+                  ...
+              - pattern: $DB.query($SQL, ...)
+              - focus-metavariable: $SQL
+          - patterns:
+              - pattern-inside: |
+                  $MYSQL = require('mysql2');
+                  ...
+              - pattern: $DB.execute($SQL, ...)
+              - focus-metavariable: $SQL
+          - patterns:
+              - pattern-inside: |
+                  $MYSQL = require('mysql2/promise');
+                  ...
+              - pattern: $DB.query($SQL, ...)
+              - focus-metavariable: $SQL
+          - patterns:
+              - pattern-inside: |
+                  $MYSQL = require('mysql2/promise');
+                  ...
+              - pattern: $DB.execute($SQL, ...)
+              - focus-metavariable: $SQL
+          - patterns:
+              - pattern-inside: |
+                  import $MYSQL from 'mysql2';
+                  ...
+              - pattern: $DB.query($SQL, ...)
+              - focus-metavariable: $SQL
+          - patterns:
+              - pattern-inside: |
+                  import $MYSQL from 'mysql2/promise';
+                  ...
+              - pattern: $DB.execute($SQL, ...)
+              - focus-metavariable: $SQL
+
+  # Catches dynamic SQL concatenation inside helper functions outside mysql2
+  # Express route taint scope (avoids duplicating securelens-sqli-mysql2-taint).
+  - id: securelens-sqli-dynamic-query-concat
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      Detected SQL query constructed with string concatenation and passed to a
+      database query method. Use parameterized queries (? or $1 placeholders)
+      instead of embedding dynamic values.
+    metadata:
+      category: security
+      technology:
+        - nodejs
+        - sql
+      cwe:
+        - "CWE-89: Improper Neutralization of Special Elements used in an SQL Command ('SQL Injection')"
+      owasp:
+        - A03:2021 - Injection
+      confidence: MEDIUM
+    patterns:
+      - pattern-not-inside: |
+          $MYSQL = require('mysql2');
+          ...
+      - pattern-not-inside: |
+          $MYSQL = require('mysql2/promise');
+          ...
+      - pattern-either:
+          - pattern: |
+              $Q = $SQL + $INPUT;
+              ...
+              $DB.query($Q, ...);
+          - pattern: |
+              $Q = $PREFIX + $INPUT + $SUFFIX;
+              ...
+              $DB.query($Q, ...);
+          - pattern: |
+              $Q = $SQL + $INPUT;
+              ...
+              $DB.execute($Q, ...);
+          - pattern: $DB.query($SQL + $INPUT, ...)
+          - pattern: $DB.execute($SQL + $INPUT, ...)
+      - metavariable-regex:
+          metavariable: $SQL
+          regex: "(?is)['\"`]\\s*(SELECT|INSERT|UPDATE|DELETE|REPLACE)\\b.*"
+      - pattern-not-inside: |
+          $Q = $SQL + $INPUT;
+          ...
+          $DB.query($SQL, [...], ...);
+
+  # ----------------------------------------------------------------------------
+  # 2. Hardcoded Credential & Secret Assignments
+  # Fills the Semgrep OSS gap where p/default and p/secrets only catch vendor
+  # key prefixes (sk-, AKIA, ghp_) or specific sinks (session, jwt.sign).
+  # Excludes process.env references, short literals (< 8 chars), exports, and
+  # common documentation placeholders (your-*-here, change-me, <...>).
+  # ----------------------------------------------------------------------------
+  - id: securelens-hardcoded-credential-variable
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      Possible hardcoded credential or secret assigned to '$VAR'. Load secrets
+      from environment variables or a dedicated secret manager instead of
+      embedding them in source code.
+    metadata:
+      category: security
+      subcategory:
+        - vuln
+      cwe:
+        - 'CWE-798: Use of Hard-coded Credentials'
+      owasp:
+        - A07:2021 - Identification and Authentication Failures
+      confidence: MEDIUM
+    patterns:
+      - pattern-either:
+          - pattern: const $VAR = "$VAL"
+          - pattern: let $VAR = "$VAL"
+          - pattern: var $VAR = "$VAL"
+      - metavariable-regex:
+          metavariable: $VAR
+          regex: '(?i)^(jwt_?secret|session_?secret|client_?secret|private_?key|secret_?key|api_?key|.*_api_key|.*_jwt_secret|.*_client_secret|.*_access_token|.*_auth_token|password|passwd|db_?pass(word)?|admin_?password)$'
+      - metavariable-regex:
+          metavariable: $VAL
+          regex: '^.{8,}$'
+      - metavariable-regex:
+          metavariable: $VAL
+          regex: "(?i)^(?!your[-_ ]|change[-_ ]?me|<|\\[REDACTED_|\\$\\{|example\\.com|localhost|true$|false$).+"
+
+  - id: securelens-hardcoded-credential-property
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      Possible hardcoded credential assigned to object property '$PROP'. Load
+      sensitive configuration from environment variables or a secret manager.
+    metadata:
+      category: security
+      subcategory:
+        - vuln
+      cwe:
+        - 'CWE-798: Use of Hard-coded Credentials'
+      owasp:
+        - A07:2021 - Identification and Authentication Failures
+      confidence: MEDIUM
+    patterns:
+      - pattern: '$PROP: "$VAL"'
+      - focus-metavariable: $PROP
+      - pattern-not-inside: module.exports = { ... }
+      - pattern-not-inside: export default { ... }
+      - pattern-not-inside: session({ ... })
+      - metavariable-regex:
+          metavariable: $PROP
+          regex: '(?i)^(password|passwd|dbPass|dbPassword|apiKey|api_key|clientSecret|client_secret|jwtSecret|jwt_secret|accessToken|access_token|privateKey|private_key)$'
+      - metavariable-regex:
+          metavariable: $VAL
+          regex: '^.{8,}$'
+      - metavariable-regex:
+          metavariable: $VAL
+          regex: "(?i)^(?!your[-_ ]|change[-_ ]?me|<|\\[REDACTED_|\\$\\{|example\\.com|localhost).+"

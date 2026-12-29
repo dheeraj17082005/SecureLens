@@ -1,0 +1,52 @@
+rules:
+  - id: securelens-local-eval-injection
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      Avoid using eval() with dynamic input. It can lead to arbitrary code
+      execution.
+    pattern: eval(...)
+    metadata:
+      category: security
+      cwe:
+        - CWE-95: Improper Neutralization of Directives in Dynamically Evaluated Code
+      owasp:
+        - A03:2021 - Injection
+      confidence: HIGH
+
+  - id: securelens-local-child-process-exec
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      Detected child_process.exec/execSync usage. Prefer execFile or spawn with
+      shell: false and validated argument arrays to prevent command injection.
+    pattern-either:
+      - pattern: child_process.exec(...)
+      - pattern: child_process.execSync(...)
+      - pattern: exec(...)
+      - pattern: execSync(...)
+    metadata:
+      category: security
+      cwe:
+        - CWE-78: Improper Neutralization of Special Elements used in an OS Command
+      owasp:
+        - A03:2021 - Injection
+      confidence: MEDIUM
+
+  - id: securelens-local-hardcoded-secret
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      Possible hardcoded secret or API key detected. Move secrets to environment
+      variables or a secret manager.
+    pattern-either:
+      - pattern: const $KEY = "sk-..."
+      - pattern: const apiKey = "..."
+      - pattern: const password = "..."
+    metadata:
+      category: security
+      cwe:
+        - CWE-798: Use of Hard-coded Credentials
+      owasp:
+        - A07:2021 - Identification and Authentication Failures
+      confidence: MEDIUM

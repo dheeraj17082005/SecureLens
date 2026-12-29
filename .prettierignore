@@ -1,0 +1,14 @@
+node_modules
+dist
+build
+.next
+out
+coverage
+uploads/*
+!uploads/.gitkeep
+storage/*
+!storage/.gitkeep
+securelens-test-project/
+package-lock.json
+*.tsbuildinfo
+
