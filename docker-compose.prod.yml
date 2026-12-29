@@ -1,0 +1,271 @@
+# SecureLens Production Docker Compose Stack
+# Designed for single-VM deployment (e.g. Oracle Cloud Always Free Ubuntu ARM64 Ampere A1).
+#
+# Usage:
+#   cp .env.production.example .env.production   # fill in real values
+#   docker-compose -f docker-compose.prod.yml --env-file .env.production up -d --build
+#
+# PostgreSQL and Redis are strictly internal to `securelens_internal` and NOT published.
+# Only Caddy exposes public HTTP/HTTPS ports.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-securelens}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:-securelens}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks:
+      - internal
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          'pg_isready -U "${POSTGRES_USER:-securelens}" -d "${POSTGRES_DB:-securelens}"',
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --appendonly
+      - 'yes'
+      - --requirepass
+      - ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
+      - --maxmemory
+      - 256mb
+      - --maxmemory-policy
+      - noeviction
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
+    volumes:
+      - redisdata:/data
+    networks:
+      - internal
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          memory: 384m
+
+  # One-shot migration runner prevents race conditions across API/worker containers.
+  migrate:
+    build:
+      context: .
+      dockerfile: docker/api.Dockerfile
+      target: migrator
+    restart: 'no'
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-securelens}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-securelens}?schema=public
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - internal
+
+  api:
+    build:
+      context: .
+      dockerfile: docker/api.Dockerfile
+      target: runtime
+    restart: unless-stopped
+    stop_grace_period: 15s
+    environment:
+      NODE_ENV: production
+      PORT: 4000
+      TRUST_PROXY: ${TRUST_PROXY:-1}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      FRONTEND_URL: ${FRONTEND_URL:?FRONTEND_URL is required}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-securelens}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-securelens}?schema=public
+      REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD is required}@redis:6379
+      SESSION_SECRET: ${SESSION_SECRET:?SESSION_SECRET is required}
+      SESSION_TTL_MS: ${SESSION_TTL_MS:-604800000}
+      UPLOAD_DIR: /data/uploads
+      STORAGE_DIR: /data/storage
+      MAX_UPLOAD_SIZE_BYTES: ${MAX_UPLOAD_SIZE_BYTES:-52428800}
+      MAX_EXTRACTED_SIZE_BYTES: ${MAX_EXTRACTED_SIZE_BYTES:-209715200}
+      MAX_ARCHIVE_ENTRIES: ${MAX_ARCHIVE_ENTRIES:-10000}
+      MAX_EXTRACTED_FILE_SIZE_BYTES: ${MAX_EXTRACTED_FILE_SIZE_BYTES:-26214400}
+      MAX_COMPRESSION_RATIO: ${MAX_COMPRESSION_RATIO:-100}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
+      GEMINI_TIMEOUT_MS: ${GEMINI_TIMEOUT_MS:-30000}
+      GEMINI_MAX_OUTPUT_TOKENS: ${GEMINI_MAX_OUTPUT_TOKENS:-2048}
+      AI_STALE_GENERATION_MS: ${AI_STALE_GENERATION_MS:-300000}
+    volumes:
+      - uploads_data:/data/uploads
+      - storage_data:/data/storage
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    networks:
+      - internal
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+
+  scan-worker:
+    build:
+      context: .
+      dockerfile: docker/scan-worker.Dockerfile
+      target: runtime
+    restart: unless-stopped
+    stop_grace_period: 30s
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-securelens}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-securelens}?schema=public
+      REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD is required}@redis:6379
+      FRONTEND_URL: ${FRONTEND_URL:?FRONTEND_URL is required}
+      SESSION_SECRET: ${SESSION_SECRET:?SESSION_SECRET is required}
+      UPLOAD_DIR: /data/uploads
+      STORAGE_DIR: /data/storage
+      MAX_EXTRACTED_SIZE_BYTES: ${MAX_EXTRACTED_SIZE_BYTES:-209715200}
+      MAX_ARCHIVE_ENTRIES: ${MAX_ARCHIVE_ENTRIES:-10000}
+      MAX_EXTRACTED_FILE_SIZE_BYTES: ${MAX_EXTRACTED_FILE_SIZE_BYTES:-26214400}
+      MAX_COMPRESSION_RATIO: ${MAX_COMPRESSION_RATIO:-100}
+      SEMGREP_BIN: /opt/semgrep-venv/bin/semgrep
+      SEMGREP_CONFIGS: ${SEMGREP_CONFIGS:-p/default,/app/apps/api/rules/securelens-security.yml}
+      SEMGREP_TIMEOUT_MS: ${SEMGREP_TIMEOUT_MS:-300000}
+      SEMGREP_MAX_OUTPUT_BYTES: ${SEMGREP_MAX_OUTPUT_BYTES:-26214400}
+      SEMGREP_MAX_CONCURRENCY: ${SEMGREP_MAX_CONCURRENCY:-1}
+      SCAN_WORKER_CONCURRENCY: ${SCAN_WORKER_CONCURRENCY:-1}
+      WORKER_HEARTBEAT_PATH: /tmp/scan-worker.heartbeat
+    volumes:
+      - uploads_data:/data/uploads:ro
+      - storage_data:/data/storage
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    networks:
+      - internal
+    deploy:
+      resources:
+        limits:
+          memory: 1536m
+
+  ai-worker:
+    build:
+      context: .
+      dockerfile: docker/ai-worker.Dockerfile
+      target: runtime
+    restart: unless-stopped
+    stop_grace_period: 20s
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-securelens}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-securelens}?schema=public
+      REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD is required}@redis:6379
+      FRONTEND_URL: ${FRONTEND_URL:?FRONTEND_URL is required}
+      SESSION_SECRET: ${SESSION_SECRET:?SESSION_SECRET is required}
+      UPLOAD_DIR: /data/uploads
+      STORAGE_DIR: /data/storage
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
+      GEMINI_TIMEOUT_MS: ${GEMINI_TIMEOUT_MS:-30000}
+      GEMINI_MAX_OUTPUT_TOKENS: ${GEMINI_MAX_OUTPUT_TOKENS:-2048}
+      AI_CONTEXT_LINES_BEFORE: ${AI_CONTEXT_LINES_BEFORE:-10}
+      AI_CONTEXT_LINES_AFTER: ${AI_CONTEXT_LINES_AFTER:-10}
+      AI_MAX_CONTEXT_CHARS: ${AI_MAX_CONTEXT_CHARS:-8000}
+      AI_WORKER_CONCURRENCY: ${AI_WORKER_CONCURRENCY:-2}
+      AI_STALE_GENERATION_MS: ${AI_STALE_GENERATION_MS:-300000}
+      WORKER_HEARTBEAT_PATH: /tmp/ai-worker.heartbeat
+    volumes:
+      - uploads_data:/data/uploads:ro
+      - storage_data:/data/storage:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    networks:
+      - internal
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+
+  web:
+    build:
+      context: .
+      dockerfile: docker/web.Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-/api}
+    restart: unless-stopped
+    stop_grace_period: 15s
+    environment:
+      NODE_ENV: production
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-/api}
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - internal
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?SITE_ADDRESS is required}
+    ports:
+      - '${HTTP_PORT:-80}:80'
+      - '${HTTPS_PORT:-443}:443'
+      - '${HTTPS_PORT:-443}:443/udp'
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      web:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    networks:
+      - internal
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+
+networks:
+  internal:
+    name: securelens_internal
+    driver: bridge
+
+volumes:
+  pgdata:
+  redisdata:
+  uploads_data:
+  storage_data:
+  caddy_data:
+  caddy_config:

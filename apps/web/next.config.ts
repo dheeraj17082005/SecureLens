@@ -1,19 +1,30 @@
 import type { NextConfig } from 'next';
 
-function resolveApiOrigin(): string {
+function resolveApiOrigin(): string | null {
   const raw = process.env.NEXT_PUBLIC_API_URL?.trim();
   if (!raw) {
     return 'http://localhost:4000';
   }
+  // Same-origin relative path (e.g. "/api" behind Caddy) is covered by 'self'.
+  if (raw.startsWith('/')) {
+    return null;
+  }
   try {
     return new URL(raw).origin;
   } catch {
-    return 'http://localhost:4000';
+    return null;
   }
 }
 
 const isProduction = process.env.NODE_ENV === 'production';
 const apiOrigin = resolveApiOrigin();
+const connectSrc = isProduction
+  ? apiOrigin
+    ? `connect-src 'self' ${apiOrigin}`
+    : "connect-src 'self'"
+  : apiOrigin
+    ? `connect-src 'self' ${apiOrigin} ws: wss:`
+    : "connect-src 'self' ws: wss:";
 
 const contentSecurityPolicy = [
   "default-src 'self'",
@@ -27,7 +38,7 @@ const contentSecurityPolicy = [
   isProduction
     ? "script-src 'self' 'unsafe-inline'"
     : "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
-  isProduction ? `connect-src 'self' ${apiOrigin}` : `connect-src 'self' ${apiOrigin} ws: wss:`,
+  connectSrc,
 ].join('; ');
 
 const securityHeaders = [
@@ -46,6 +57,7 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  output: 'standalone',
   reactStrictMode: true,
   transpilePackages: ['@securelens/shared'],
   poweredByHeader: false,

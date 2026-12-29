@@ -1,0 +1,54 @@
+# SecureLens Production Reverse Proxy (Caddy v2)
+# - On Oracle Cloud with a domain: set SITE_ADDRESS=securelens.yourdomain.com
+#   Caddy automatically provisions & renews Let's Encrypt TLS certificates and
+#   redirects HTTP -> HTTPS.
+# - For local plain-HTTP Docker testing: set SITE_ADDRESS=:80
+
+{$SITE_ADDRESS::80} {
+	# Match 50 MB ZIP upload limit plus multipart overhead
+	request_body {
+		max_size 60MB
+	}
+
+	# Strip identifying server header and add baseline proxy security headers
+	header {
+		-Server
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+	}
+
+	# Route REST API and health endpoint to Express backend
+	handle /api/* {
+		reverse_proxy api:4000 {
+			transport http {
+				read_timeout 120s
+				write_timeout 120s
+				dial_timeout 10s
+			}
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
+	handle /health {
+		reverse_proxy api:4000
+	}
+
+	# Route all UI pages & assets (with automatic WebSocket support) to Next.js
+	handle {
+		reverse_proxy web:3000 {
+			transport http {
+				read_timeout 60s
+				write_timeout 60s
+				dial_timeout 10s
+			}
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
+	log {
+		output stdout
+		format console
+		level INFO
+	}
+}
+

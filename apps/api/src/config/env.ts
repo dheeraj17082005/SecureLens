@@ -107,9 +107,15 @@ const envSchema = z.object({
     .min(60_000)
     .max(30 * 24 * 60 * 60 * 1000)
     .default(7 * 24 * 60 * 60 * 1000), // 7 days
+  COOKIE_SECURE: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((value) => (value === undefined ? undefined : value === 'true')),
+  TRUST_PROXY: z.coerce.number().int().min(0).max(10).optional(),
 
-  // Worker configuration
+  // Worker configuration & health heartbeat
   SCAN_WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(2),
+  WORKER_HEARTBEAT_PATH: z.string().min(1).optional(),
 });
 
 export type EnvConfig = z.infer<typeof envSchema>;
@@ -121,6 +127,9 @@ function loadEnvConfig(): EnvConfig {
     GEMINI_API_KEY: process.env.GEMINI_API_KEY?.trim() || undefined,
     GEMINI_MODEL: process.env.GEMINI_MODEL?.trim() || undefined,
     REDIS_URL: process.env.REDIS_URL?.trim() || undefined,
+    COOKIE_SECURE: process.env.COOKIE_SECURE?.trim().toLowerCase() || undefined,
+    TRUST_PROXY: process.env.TRUST_PROXY?.trim() || undefined,
+    WORKER_HEARTBEAT_PATH: process.env.WORKER_HEARTBEAT_PATH?.trim() || undefined,
   };
 
   const parsed = envSchema.safeParse(normalizedInput);

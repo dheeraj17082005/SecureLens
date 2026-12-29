@@ -10,6 +10,11 @@ export function createApp(): express.Application {
   const app = express();
 
   app.disable('x-powered-by');
+  // Trust upstream reverse proxy (Caddy) hops so rate limiting and logs see real client IPs.
+  const trustProxyHops = env.TRUST_PROXY ?? (env.NODE_ENV === 'production' ? 1 : 0);
+  if (trustProxyHops > 0) {
+    app.set('trust proxy', trustProxyHops);
+  }
   app.use(helmet());
   app.use(
     cors({

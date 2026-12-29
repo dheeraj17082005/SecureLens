@@ -14,6 +14,7 @@ import {
   removeDirectorySafely,
 } from '../services';
 import { resolveArchivePath } from '../services/scan.service';
+import { startWorkerHeartbeat } from '../utils/heartbeat';
 
 export interface ProcessScanDeps {
   archivePath?: string;
@@ -128,6 +129,7 @@ function startWorker(): void {
 
   const connection = createRedisConnection(env.REDIS_URL);
   const activeAbortControllers = new Set<AbortController>();
+  const heartbeat = startWorkerHeartbeat(env.WORKER_HEARTBEAT_PATH);
 
   const worker = new Worker<ScanJobPayload>(
     SCAN_QUEUE_NAME,
@@ -174,6 +176,7 @@ function startWorker(): void {
       controller.abort();
     }
 
+    await heartbeat.stop();
     await worker.close();
     await connection.quit().catch(() => {
       connection.disconnect();

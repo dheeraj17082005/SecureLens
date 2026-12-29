@@ -1,0 +1,49 @@
+# Version control & local secrets
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+!.env.production.example
+
+# Dependencies & build caches
+node_modules
+**/node_modules
+.next
+**/.next
+dist
+**/dist
+out
+**/out
+*.tsbuildinfo
+**/*.tsbuildinfo
+.turbo
+.cache
+coverage
+.nyc_output
+
+# Runtime data, uploads & archives
+uploads/*
+!uploads/.gitkeep
+storage/*
+!storage/.gitkeep
+*.zip
+*.log
+npm-debug.log*
+yarn-debug.log*
+
+# Docs, test fixtures & local tooling
+docs
+README.md
+DEPLOYMENT.md
+securelens-test-project
+.DS_Store
+.vscode
+.idea
+*.pem
+*.key
+*.crt
+*.dump
+*.sql.gz
+*.bak
+

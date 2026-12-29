@@ -26,7 +26,7 @@ function getAllowedOrigin(): string {
 export function setSessionCookie(res: Response, rawToken: string, expiresAt: Date): void {
   res.cookie(SESSION_COOKIE_NAME, rawToken, {
     httpOnly: true,
-    secure: env.NODE_ENV === 'production',
+    secure: env.COOKIE_SECURE ?? env.NODE_ENV === 'production',
     sameSite: 'lax',
     path: '/',
     expires: expiresAt,
@@ -36,7 +36,7 @@ export function setSessionCookie(res: Response, rawToken: string, expiresAt: Dat
 export function clearSessionCookie(res: Response): void {
   res.clearCookie(SESSION_COOKIE_NAME, {
     httpOnly: true,
-    secure: env.NODE_ENV === 'production',
+    secure: env.COOKIE_SECURE ?? env.NODE_ENV === 'production',
     sameSite: 'lax',
     path: '/',
   });

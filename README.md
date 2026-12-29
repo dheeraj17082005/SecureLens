@@ -335,9 +335,23 @@ Most recent verified results on the local environment:
 
 ---
 
-## Deployment Status
+## Deployment Status & Production Docker
 
-SecureLens is currently configured and verified for **local development and evaluation** (Docker Compose for PostgreSQL/Redis + local Node.js API, workers, and Next.js server). Cloud deployment has **not** been performed yet.
+SecureLens includes a verified **production Docker Compose stack** ([docker-compose.prod.yml](docker-compose.prod.yml)) with multi-stage non-root images, internal-only PostgreSQL 16 & Redis 7 (authenticated), a one-shot `prisma migrate deploy` runner, persistent named volumes, heartbeat-based worker health checks, and Caddy reverse proxy for automatic HTTPS.
+
+- **Local ARM64 Docker verification:** All 8 services (`postgres`, `redis`, `migrate`, `api`, `scan-worker`, `ai-worker`, `web`, `caddy`) built and passed end-to-end testing natively on `linux/arm64` — including Semgrep `1.190.0` scanning, live Gemini explanation + fix generation, user isolation, container-recreation persistence, and clean log secret checks.
+- **Cloud deployment status:** **Not yet deployed to Oracle Cloud.** Follow the complete step-by-step guide in [DEPLOYMENT.md](DEPLOYMENT.md) for provisioning and deploying to an OCI Always Free Ubuntu ARM64 Ampere A1 VM.
+
+### Production Docker Quick Start
+
+```bash
+cp .env.production.example .env.production
+chmod 600 .env.production
+# Fill in SITE_ADDRESS, FRONTEND_URL, SESSION_SECRET, POSTGRES_PASSWORD, REDIS_PASSWORD, GEMINI_API_KEY
+docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
+```
+
+See [DEPLOYMENT.md](DEPLOYMENT.md) for firewall rules, database backup/restore commands, logs, troubleshooting, and verified ARM64 image sizes.
 
 ---
 

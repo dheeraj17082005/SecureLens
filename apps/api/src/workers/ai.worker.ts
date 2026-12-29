@@ -9,6 +9,7 @@ import {
   type AIJobPayload,
 } from '../queues/ai.queue';
 import { createRedisConnection } from '../queues/scan.queue';
+import { startWorkerHeartbeat } from '../utils/heartbeat';
 
 async function runJob(
   kind: AIJobKind,
@@ -35,6 +36,7 @@ function startAIWorkers(): void {
 
   const connection = createRedisConnection(env.REDIS_URL);
   const activeAbortControllers = new Set<AbortController>();
+  const heartbeat = startWorkerHeartbeat(env.WORKER_HEARTBEAT_PATH);
 
   const makeWorker = (queueName: string, kind: AIJobKind) => {
     const worker = new Worker<AIJobPayload>(
@@ -89,6 +91,7 @@ function startAIWorkers(): void {
     for (const controller of activeAbortControllers) {
       controller.abort();
     }
+    await heartbeat.stop();
     await Promise.all([explanationWorker.close(), fixWorker.close()]);
     await connection.quit().catch(() => {
       connection.disconnect();
