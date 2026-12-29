@@ -1,0 +1,76 @@
+# Render Free Tier Blueprint for SecureLens (₹0 / month — NO paid workers, disks, or Redis).
+# Uses inline background execution (`JOB_EXECUTION_MODE=inline`) inside `securelens-api`
+# with bounded concurrency (`SEMGREP_MAX_CONCURRENCY=1`) and conservative upload caps for 512 MB RAM.
+#
+# Production multi-container Docker Compose (`docker-compose.prod.yml`) remains unchanged.
+# Before deploying, review all free-tier limitations:
+#   - 512 MB RAM per web service (small/moderate Node.js ZIPs only)
+#   - Services sleep after 15 minutes of inactivity (cold start ~30-60s)
+#   - Ephemeral filesystem (uploaded ZIPs lost on restart; DB records persist)
+#   - Render Free PostgreSQL is 1 GB and expires after 30 days
+
+databases:
+  - name: securelens-db
+    plan: free
+    databaseName: securelens
+    user: securelens
+
+services:
+  - type: web
+    name: securelens-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./docker/render-api.Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 4000
+      - key: TRUST_PROXY
+        value: 1
+      - key: COOKIE_SECURE
+        value: 'true'
+      - key: JOB_EXECUTION_MODE
+        value: inline
+      - key: FRONTEND_URL
+        sync: false # Set to https://<your-securelens-web>.onrender.com
+      - key: DATABASE_URL
+        fromDatabase:
+          name: securelens-db
+          property: connectionString
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: SESSION_TTL_MS
+        value: 604800000
+      - key: MAX_UPLOAD_SIZE_BYTES
+        value: 10485760
+      - key: MAX_EXTRACTED_SIZE_BYTES
+        value: 31457280
+      - key: SEMGREP_MAX_CONCURRENCY
+        value: 1
+      - key: SEMGREP_TIMEOUT_MS
+        value: 60000
+      - key: SEMGREP_CONFIGS
+        value: p/default,/app/apps/api/rules/securelens-security.yml
+      - key: GEMINI_API_KEY
+        sync: false # Optional to start; required for live AI explanations & fixes
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+
+  - type: web
+    name: securelens-web
+    runtime: docker
+    plan: free
+    dockerfilePath: ./docker/web.Dockerfile
+    dockerContext: .
+    healthCheckPath: /
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NEXT_PUBLIC_API_URL
+        value: /api
+      - key: BACKEND_INTERNAL_URL
+        sync: false # Set to https://<your-securelens-api>.onrender.com (same-origin proxy)
+

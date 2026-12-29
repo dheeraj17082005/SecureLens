@@ -59,6 +59,27 @@ export async function initiateScan(input: InitiateScanInput): Promise<ScanAccept
     archiveSize: input.archiveSize,
   });
 
+  if (env.JOB_EXECUTION_MODE === 'inline') {
+    // Free-tier mode (no Redis/separate worker): return 202 immediately and run the
+    // existing worker processor asynchronously in-process under Semgrep's concurrency limiter.
+    const scanId = scan.id;
+    const archiveKey = input.archiveKey;
+    setImmediate(() => {
+      void import('../workers/scan.worker')
+        .then(({ processScanJob }) => processScanJob({ scanId, archiveKey }))
+        .catch((err) => {
+          console.error(`[SecureLens Inline Scan] Scan ${scanId} failed:`, err);
+        });
+    });
+
+    return {
+      scanId: scan.id,
+      projectId: scan.projectId,
+      status: scan.status,
+      createdAt: scan.createdAt.toISOString(),
+    };
+  }
+
   try {
     await enqueueScanJob({
       scanId: scan.id,

@@ -56,6 +56,8 @@ const securityHeaders = [
     : []),
 ];
 
+const backendInternalUrl = process.env.BACKEND_INTERNAL_URL?.trim().replace(/\/+$/, '');
+
 const nextConfig: NextConfig = {
   output: 'standalone',
   reactStrictMode: true,
@@ -69,6 +71,24 @@ const nextConfig: NextConfig = {
       },
     ];
   },
+  // Optional same-origin reverse proxy for split deployments (e.g. Render Free)
+  // so HttpOnly SameSite=Lax cookies and CSRF Origin checks stay first-party.
+  ...(backendInternalUrl
+    ? {
+        async rewrites() {
+          return [
+            {
+              source: '/api/:path*',
+              destination: `${backendInternalUrl}/api/:path*`,
+            },
+            {
+              source: '/health',
+              destination: `${backendInternalUrl}/health`,
+            },
+          ];
+        },
+      }
+    : {}),
 };
 
 export default nextConfig;

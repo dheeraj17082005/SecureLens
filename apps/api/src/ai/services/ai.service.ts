@@ -231,6 +231,26 @@ export async function requestAIGeneration(
     };
   }
 
+  if (!deps?.enqueue && env.JOB_EXECUTION_MODE === 'inline') {
+    // Free-tier mode (no Redis/separate worker): return 202 immediately and process in-process.
+    setImmediate(() => {
+      void processAIGenerationJob(findingId, kind).catch((err) => {
+        console.error(`[SecureLens Inline AI] ${kind} failed for finding ${findingId}:`, err);
+      });
+    });
+
+    return {
+      statusCode: 202,
+      payload: {
+        findingId,
+        kind,
+        status: 'PENDING',
+        cached: false,
+        jobId: `inline-ai-${kind}-${findingId}`,
+      },
+    };
+  }
+
   try {
     const jobId = deps?.enqueue
       ? await deps.enqueue(kind, findingId)

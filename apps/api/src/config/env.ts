@@ -113,7 +113,10 @@ const envSchema = z.object({
     .transform((value) => (value === undefined ? undefined : value === 'true')),
   TRUST_PROXY: z.coerce.number().int().min(0).max(10).optional(),
 
-  // Worker configuration & health heartbeat
+  // Worker configuration & job execution mode
+  // "queue" (default): BullMQ/Redis workers (production Docker Compose).
+  // "inline": bounded in-process background execution for single-container free tiers (e.g. Render Free).
+  JOB_EXECUTION_MODE: z.enum(['queue', 'inline']).default('queue'),
   SCAN_WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(2),
   WORKER_HEARTBEAT_PATH: z.string().min(1).optional(),
 });
