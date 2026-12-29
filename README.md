@@ -1,14 +1,130 @@
-# SecureLens — AI-Powered Code Security Scanning Platform
+# SecureLens
 
-**SecureLens** is a multi-user full-stack code security scanning platform that lets developers upload zipped Node.js projects, run asynchronous **Semgrep** static analysis, triage normalized vulnerability findings in **PostgreSQL**, and generate secret-redacted **Google Gemini** explanations and suggested code fixes — isolated per authenticated user workspace.
+**AI-Powered Code Security Scanning Platform for Node.js Projects**
 
-> **Safety Notice:** AI-generated fixes are **recommendations for human review only**. SecureLens never modifies uploaded source archives and never executes uploaded project code or runs `npm install` on uploaded projects.
+![Next.js](https://img.shields.io/badge/Next.js-15-000000?logo=next.js&logoColor=white)
+![Express](https://img.shields.io/badge/Express-4.21-1f2937?logo=express&logoColor=white)
+![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178c6?logo=typescript&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791?logo=postgresql&logoColor=white)
+![Prisma](https://img.shields.io/badge/Prisma-6.19-2d3748?logo=prisma&logoColor=white)
+![Redis](https://img.shields.io/badge/Redis-7-dc382d?logo=redis&logoColor=white)
+![Semgrep](https://img.shields.io/badge/Semgrep-1.190-18a34a)
+![Docker](https://img.shields.io/badge/Docker-Compose-2496ed?logo=docker&logoColor=white)
+
+**SecureLens** lets developers upload zipped Node.js projects, run asynchronous **Semgrep** static analysis in isolated background workers, triage vulnerability findings stored in **PostgreSQL**, and generate secret-redacted **Google Gemini** explanations and before/after code fix suggestions — isolated per authenticated user workspace.
+
+> **Safety Notice:** AI-generated fixes are **recommendations for human review only**. SecureLens never automatically modifies uploaded source archives and never executes uploaded project code or runs `npm install` on uploaded projects.
 
 ---
 
-## Problem Statement
+## Quick Start — Run with Docker
 
-Developers can unknowingly introduce SQL injection, command injection, unsafe `eval()`, XSS, and hardcoded credentials into Node.js applications. Static analyzers such as Semgrep catch many of these patterns, but raw CLI output is often terse and difficult for junior developers to interpret and remediate safely. SecureLens unifies hardened archive ingestion, background scanning, multi-user triage, and context-specific AI remediation guidance in one developer-focused interface.
+This is the recommended way for reviewers and interviewers to run the complete SecureLens stack locally. No local Node.js, PostgreSQL, Redis, or Semgrep installation is required.
+
+> **First startup note:** The first run builds 5 multi-stage Docker images (including the Python venv and Semgrep CLI inside `scan-worker`) and may take several minutes depending on your network and CPU. Subsequent starts take seconds.
+
+### 1. Prerequisites
+
+- [Docker Desktop](https://www.docker.com/products/docker-desktop/) (macOS/Windows) or Docker Engine with the Compose plugin (Linux).
+- `openssl` (pre-installed on macOS and most Linux distributions) for generating random secrets.
+
+### 2. Clone the Repository
+
+```bash
+git clone https://github.com/dheeraj17082005/SecureLens.git
+cd SecureLens
+```
+
+### 3. Create `.env.production`
+
+Copy the production template and lock down its file permissions:
+
+```bash
+cp .env.production.example .env.production
+chmod 600 .env.production
+```
+
+Generate strong unique secrets:
+
+```bash
+openssl rand -hex 48   # use for SESSION_SECRET
+openssl rand -hex 24   # use for POSTGRES_PASSWORD
+openssl rand -hex 24   # use for REDIS_PASSWORD
+```
+
+Edit `.env.production` with the following values for **local HTTP use**:
+
+```env
+SITE_ADDRESS=:80
+HTTP_PORT=80
+HTTPS_PORT=443
+FRONTEND_URL=http://localhost
+NEXT_PUBLIC_API_URL=/api
+
+TRUST_PROXY=1
+# Set COOKIE_SECURE=false ONLY for local plain-HTTP Docker testing.
+# Keep COOKIE_SECURE=true in HTTPS deployments.
+COOKIE_SECURE=false
+
+SESSION_SECRET=<paste-96-char-hex-secret>
+SESSION_TTL_MS=604800000
+
+POSTGRES_USER=securelens
+POSTGRES_PASSWORD=<paste-48-char-hex-password>
+POSTGRES_DB=securelens
+
+REDIS_PASSWORD=<paste-48-char-hex-password>
+
+# Optional to start the app, required for live AI explanations & suggested fixes:
+GEMINI_API_KEY=
+GEMINI_MODEL=gemini-3.5-flash-lite
+```
+
+> **Note:** Leaving `GEMINI_API_KEY` empty allows the entire app, authentication, ZIP upload, Semgrep scanning, and findings triage to work normally. AI endpoints will simply report that Gemini is unconfigured (`503`) until a key is set.
+
+### 4. Start the Stack
+
+```bash
+docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
+```
+
+_(If your environment uses the standalone binary, replace `docker compose` with `docker-compose`.)_
+
+The Compose stack automatically starts PostgreSQL 16 and Redis 7 (internal-only, password-protected), runs the one-shot `migrate` service (`prisma migrate deploy`), and starts `api`, `scan-worker`, `ai-worker`, `web`, and `caddy`.
+
+### 5. Open SecureLens
+
+Open **`http://localhost`** in your browser:
+
+- Public landing page: `http://localhost`
+- Create an account: `http://localhost/signup`
+- Sign in: `http://localhost/login`
+- Health check: `http://localhost/health`
+
+_(Tip: you can test scanning immediately by zipping `securelens-test-project/` — which contains only clearly labeled fake placeholders for static testing — and uploading it from **New scan**.)_
+
+### Everyday Docker Operations
+
+```bash
+# Check container health and status
+docker compose -f docker-compose.prod.yml --env-file .env.production ps
+
+# Follow logs (optionally append a service name such as api, scan-worker, ai-worker, or web)
+docker compose -f docker-compose.prod.yml --env-file .env.production logs -f --tail=100
+
+# Stop containers without removing them
+docker compose -f docker-compose.prod.yml --env-file .env.production stop
+
+# Restart the stack (or a single service)
+docker compose -f docker-compose.prod.yml --env-file .env.production restart
+
+# Stop and remove containers & network while KEEPING persistent database and upload volumes
+docker compose -f docker-compose.prod.yml --env-file .env.production down
+```
+
+> **Data safety warning:** Do **not** append `-v` to `docker compose down` for normal stops — `down -v` permanently deletes the named PostgreSQL, Redis, and uploaded archive volumes.
+
+For deploying to an **Oracle Cloud Always Free Ubuntu ARM64 Ampere A1 VM** with automatic Let's Encrypt HTTPS, firewall rules, and backup/restore commands, see [DEPLOYMENT.md](DEPLOYMENT.md).
 
 ---
 
@@ -16,40 +132,22 @@ Developers can unknowingly introduce SQL injection, command injection, unsafe `e
 
 ### Implemented & Verified
 
-- **Multi-user authentication & authorization:** Registration, login, logout, session persistence (`GET /api/auth/me`), **Argon2id** password hashing, HttpOnly server-managed PostgreSQL sessions, session ID rotation on login, Origin + `X-CSRF-Token` CSRF protection, and `express-rate-limit` on auth routes.
+- **Multi-user authentication & authorization:** Signup, login, logout, persistent sessions (`GET /api/auth/me`), **Argon2id** password hashing, HttpOnly server-managed PostgreSQL sessions, session ID rotation on login, `Origin`/`Referer` + `X-CSRF-Token` CSRF protection, and auth rate limiting (`express-rate-limit`).
 - **Strict per-user data isolation:** Every project, scan, finding, AI insight, and dashboard metric is scoped to the authenticated user at the PostgreSQL/Prisma query level (returning `404` for unowned or nonexistent UUIDs).
-- **Hardened ZIP upload & streaming extraction:** Pre-upload UUID and project-ownership validation before Multer writes to disk, UUID server-side filenames, magic-byte validation, and streaming `yauzl` extraction enforcing ZIP-slip/path-traversal checks, null-byte rejection, symlink/special-file rejection, encrypted-entry rejection, entry-count caps, and live decompressed size/ratio limits.
-- **Asynchronous Semgrep scanning:** Redis 7 + BullMQ (`securelens-scans`) queue and dedicated worker running **Semgrep CLI** (`spawn`, `shell: false`) with sanitized environment, private per-scan `0o700` temp directory, `--timeout` & `--max-target-bytes` flags, `p/default` plus custom local rules (`apps/api/rules/securelens-security.yml`), and safe `UnrecoverableError` handling.
-- **Secret redaction & DB protection:** High-confidence pattern, assignment, dotenv, and Semgrep secret-metadata redaction runs both **before PostgreSQL persistence** (`codeSnippet` and `description`) and **before Gemini prompts**.
-- **AI vulnerability explanations & suggested fixes:** Official `@google/genai` SDK via BullMQ queues (`ai-explanation`, `ai-fix`) and dedicated worker, strict `.strict()` Zod JSON validation, atomic transactional slot claiming (`INSERT ... ON CONFLICT DO NOTHING` + `SELECT ... FOR UPDATE`), independent explanation/fix caching, automatic frontend polling (`1s` initial, `1.5s` interval, `90s` ceiling), and URL-persisted active AI tab (`aiTab`).
-- **Triage & Security Command Center UI:** Public landing page (`/`), login (`/login`), signup (`/signup`), protected workspace (`/dashboard`, `/projects`, `/projects/new`, `/projects/[id]`, `/scans`, `/scans/[id]`, `/findings`), dark-first `Geist` + `Geist Mono` design system, HTTP security headers in both Express (Helmet) and Next.js (`next.config.ts`).
+- **Hardened ZIP upload & extraction:** Pre-upload UUID and project-ownership checks before Multer writes to disk, UUID server-side filenames, magic-byte validation, and streaming `yauzl` extraction blocking ZIP-slip/path traversal, null bytes, symlinks, encrypted entries, excessive entry counts, and decompression bombs.
+- **Asynchronous Semgrep scanning:** Redis 7 + BullMQ (`securelens-scans`) queue and dedicated worker running **Semgrep CLI `1.190.0`** (`spawn`, `shell: false`) with sanitized env, private per-scan `0o700` temp dir, `--timeout` & `--max-target-bytes`, `p/default` plus custom rules (`apps/api/rules/securelens-security.yml`), and safe non-retryable failure handling.
+- **Secret redaction before DB & AI:** Pattern, assignment, dotenv, and Semgrep secret-metadata redaction runs both before storing findings in PostgreSQL (`codeSnippet`, `description`) and before building Gemini prompts.
+- **AI vulnerability explanations & suggested fixes:** Official `@google/genai` SDK via BullMQ (`ai-explanation`, `ai-fix`) and dedicated worker, strict Zod JSON validation, atomic transactional slot claiming (`INSERT ... ON CONFLICT DO NOTHING` + `SELECT ... FOR UPDATE`), independent explanation/fix caching, automatic frontend polling (`1s` initial, `1.5s` interval, `90s` ceiling), and URL-persisted active AI tab (`aiTab`).
+- **Production Docker stack & Caddy reverse proxy:** Multi-stage non-root images (`node:22-bookworm-slim`), lean `590 MB` one-shot `migrate` image, internal-only DB/Redis, heartbeat-based worker health checks, persistent named volumes (`pgdata`, `redisdata`, `uploads_data`, `storage_data`), Helmet + Next.js CSP headers, and Caddy reverse proxy (`docker/Caddyfile`).
 
-### Planned / Not Yet Implemented
+### Current Status & Known Limitations
 
-- Cloud production deployment (currently verified locally with Docker Compose for PostgreSQL/Redis and Node.js processes).
-- Automated Playwright/end-to-end browser test suite and demo video/screenshots.
-- Redis-backed rate-limit store for multi-instance horizontal scaling.
-- Containerized/non-root OS sandboxing and outbound network isolation for Semgrep workers (with vendored rulesets).
-- Password reset / email verification flows and OpenRouter provider implementation (provider abstraction exists).
-- TTL cleanup job for `uploads/` archives and pagination on `GET /api/projects`.
-- Major-version upgrades to clear remaining transitive/major `npm audit --omit=dev` advisories (`zod`, `next`/`postcss`, `prisma`).
-
----
-
-## Technology Stack
-
-Versions reflect `package.json`, `apps/api/package.json`, and `apps/web/package.json`:
-
-| Layer                  | Technology                                                                                                                                               |
-| :--------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Frontend**           | Next.js `^15.2.3` (installed `15.5.31`), React `^19.0.0`, TypeScript `^5.8.2`, Tailwind CSS `^4.3.5`, `lucide-react` `^1.96.0`, `clsx`, `tailwind-merge` |
-| **Backend**            | Node.js `>=20`, Express `^4.21.2`, TypeScript `^5.8.2`, Zod `^3.24.2`, Helmet `^8.1.0`, CORS `^2.8.5`, `cookie-parser`, `argon2`, `express-rate-limit`   |
-| **Database & ORM**     | PostgreSQL `16-alpine` (Docker Compose), Prisma `^6.19.3` / `@prisma/client` `^6.5.0`                                                                    |
-| **Queue & Workers**    | Redis `7-alpine` (Docker Compose), BullMQ `^6.9.3`, `ioredis` `^6.2.0`                                                                                   |
-| **Uploads & Archives** | Multer `^2.5.0`, `yauzl` `^3.4.0` (`archiver` `^8.0.0` in `devDependencies` for tests)                                                                   |
-| **Security Scanner**   | Semgrep CLI `1.190.0` (`p/default` + `apps/api/rules/securelens-security.yml` + `js-security-fallback.yml`)                                              |
-| **AI Provider**        | Official Google Gen AI SDK `@google/genai` `^3.12.0` (configurable via `GEMINI_MODEL`)                                                                   |
-| **Testing & Tooling**  | Vitest `^5.1.2`, Supertest `^7.3.2`, ESLint `^9.22.0`, `typescript-eslint` `^8.26.1`, Prettier `^3.5.3`, `tsx` `^4.19.3`                                 |
+- **Verified locally on `linux/arm64` (`aarch64`):** All 8 Docker Compose services built, passed health checks, ran real Semgrep `1.190.0` scanning (`16` findings on `securelens-test-project.zip`), completed live Gemini explanation + fix generation, enforced user isolation, and persisted data/uploads across `--force-recreate`.
+- **Not yet verified on `linux/amd64` Docker:** Dockerfiles contain no hardcoded ARM64 binaries, but only `linux/arm64` was live-built and tested.
+- **Not yet deployed to cloud:** [DEPLOYMENT.md](DEPLOYMENT.md) documents the Oracle Cloud Always Free setup; no cloud server has been provisioned yet.
+- **In-memory rate limiting:** Auth rate limits use `express-rate-limit`'s default in-memory store (resets on API restart; switch to Redis store before horizontal scaling). Upload/AI endpoints are authenticated but not yet individually rate-limited.
+- **Dependency advisories:** Production audit (`npm audit --omit=dev --workspace=@securelens/api --workspace=@securelens/shared`) reports 5 high advisories requiring major-version upgrades (`zod` v4 — partially reachable but bounded by `1mb` JSON limit & schema `.max()`; `prisma` 8 / `@prisma/config` — CLI-only, not reachable at runtime).
+- **Planned:** Cloud deployment, automated Playwright E2E tests, screenshots/demo recording, TTL cleanup for `uploads/`, Redis-backed rate limiting, container-level Semgrep egress sandboxing, password reset/email verification, and OpenRouter provider implementation.
 
 ---
 
@@ -57,110 +155,42 @@ Versions reflect `package.json`, `apps/api/package.json`, and `apps/web/package.
 
 ```mermaid
 flowchart LR
-  User["Browser"] --> Web["Next.js Web App<br/>(apps/web :3000)"]
-  Web -->|REST + HttpOnly Cookie + X-CSRF-Token| API["Express API<br/>(apps/api :4000)"]
-  API --> DB[("PostgreSQL 16<br/>Prisma ORM")]
-  API -->|UUID .zip| Uploads[("uploads/")]
-  API -->|Enqueue Jobs| Redis[("Redis 7<br/>BullMQ")]
+  User[Browser] --> Caddy[Caddy Reverse Proxy]
+  Caddy --> Web[Next.js Web App]
+  Caddy --> API[Express REST API]
 
-  Redis --> ScanWorker["Scan Worker<br/>(securelens-scans)"]
+  API --> DB[(PostgreSQL 16)]
+  API --> Uploads[(uploads_data Volume)]
+  API --> Redis[(Redis 7 BullMQ)]
+
+  Redis --> ScanWorker[Scan Worker]
   Uploads --> ScanWorker
-  ScanWorker -->|Streaming yauzl| Storage[("storage/ (temp)")]
-  ScanWorker -->|spawn shell:false| Semgrep["Semgrep CLI"]
-  Semgrep -->|Redacted JSON Findings| ScanWorker
-  ScanWorker -->|Persist Findings| DB
+  ScanWorker --> Storage[(storage_data Temp)]
+  ScanWorker --> Semgrep[Semgrep CLI]
+  Semgrep --> ScanWorker
+  ScanWorker --> DB
 
-  Redis --> AIWorker["AI Worker<br/>(ai-explanation, ai-fix)"]
+  Redis --> AIWorker[AI Worker]
   Uploads --> AIWorker
-  AIWorker -->|Redacted Context| Gemini["Google Gemini API<br/>(@google/genai)"]
-  Gemini -->|Zod-Validated JSON| AIWorker
-  AIWorker -->|Cache AIInsight| DB
+  AIWorker --> Gemini[Google Gemini API]
+  Gemini --> AIWorker
+  AIWorker --> DB
 ```
 
-Additional documentation:
-
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — system architecture and design trade-offs
-- [docs/AI_DESIGN.md](docs/AI_DESIGN.md) — prompt engineering, redaction, Zod validation, and caching
-- [docs/TECHNICAL_WALKTHROUGH.md](docs/TECHNICAL_WALKTHROUGH.md) — engineering walkthrough & Q&A
-- [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md) — demonstration storyboard
-
----
-
-## Project Directory Structure
-
-```text
-securelens/
-├── apps/
-│   ├── api/
-│   │   ├── rules/
-│   │   │   ├── js-security-fallback.yml      # Offline fallback Semgrep rules
-│   │   │   └── securelens-security.yml       # Custom mysql2 SQLi & hardcoded credential rules
-│   │   ├── src/
-│   │   │   ├── ai/                           # Gemini provider, prompts, redaction, context, Zod schemas
-│   │   │   ├── config/                       # Zod env validation & Prisma client singleton
-│   │   │   ├── controllers/                  # REST handlers (auth, project, scan, ai, dashboard, health)
-│   │   │   ├── middleware/                   # Auth/CSRF, rate limits, pre-upload check, Multer, errors
-│   │   │   ├── queues/                       # BullMQ producers (scan, ai-explanation, ai-fix)
-│   │   │   ├── repositories/                 # User-scoped Prisma data access layer
-│   │   │   ├── routes/                       # Express routers
-│   │   │   ├── services/                     # auth, archive, semgrep, scan orchestration
-│   │   │   ├── utils/                        # AppError classes, response helpers, asyncHandler
-│   │   │   ├── validators/                   # Zod request validation schemas
-│   │   │   └── workers/                      # Independent scan.worker.ts & ai.worker.ts
-│   │   ├── tests/                            # Unit & PostgreSQL integration test suites
-│   │   ├── vitest.config.ts
-│   │   └── vitest.integration.config.ts
-│   └── web/
-│       ├── next.config.ts                    # Security headers (CSP, X-Frame-Options, nosniff, etc.)
-│       └── src/
-│           ├── app/                          # /, /login, /signup, /dashboard, /projects, /scans, /findings
-│           ├── components/                   # auth, landing, layout, dashboard, projects, scans, findings, ai, ui
-│           └── lib/                          # API client (credentials + in-memory CSRF), types, utils
-├── packages/
-│   └── shared/src/index.ts                   # Shared TypeScript DTOs & enums
-├── prisma/
-│   ├── schema.prisma                         # User, Session, Project, Scan, Finding, AIInsight
-│   └── migrations/                           # 4 applied non-destructive SQL migrations
-├── docs/                                     # Architecture, AI design, walkthrough, demo script
-├── docker-compose.yml                        # PostgreSQL 16 & Redis 7 (bound to 127.0.0.1)
-├── uploads/                                  # Runtime uploaded ZIPs (contents gitignored)
-├── storage/                                  # Temporary scan workspaces (contents gitignored)
-├── .env.example                              # Safe environment variable template
-└── package.json                              # npm workspaces root scripts
-```
+| Service       | Purpose                                                    | Network Exposure      |
+| :------------ | :--------------------------------------------------------- | :-------------------- |
+| `caddy`       | Reverse proxy, request size limit (`60MB`), TLS/redirects  | Public `80`, `443`    |
+| `web`         | Next.js 15 standalone frontend (`apps/web`)                | Internal `3000`       |
+| `api`         | Express REST API (`apps/api`), auth, uploads, triage       | Internal `4000`       |
+| `scan-worker` | BullMQ worker executing streaming `yauzl` + Semgrep CLI    | Internal only         |
+| `ai-worker`   | BullMQ worker extracting redacted context + calling Gemini | Internal only         |
+| `migrate`     | One-shot Prisma migration runner (`prisma migrate deploy`) | Internal only (exits) |
+| `postgres`    | PostgreSQL 16 persistence (`pgdata` volume)                | Internal `5432`       |
+| `redis`       | Authenticated Redis 7 queue broker (`redisdata` volume)    | Internal `6379`       |
 
 ---
 
-## How the Pipelines Work
-
-### Semgrep Scanning Pipeline
-
-1. Authenticated user submits a `.zip` file to `POST /api/projects/:id/scans` with valid `Origin` and `X-CSRF-Token`.
-2. Middleware checks authentication, CSRF, `:id` UUID format (`422`), and project ownership (`404`) **before** Multer saves bytes to disk.
-3. Multer stores the archive under `UPLOAD_DIR` using a generated UUID filename; magic bytes are verified.
-4. A `Scan` row (`PENDING`) is persisted and a deterministic BullMQ job (`scan-<scanId>`) is enqueued (`202 Accepted`).
-5. `scan.worker.ts` updates status to `RUNNING`, extracts securely via streaming `yauzl`, and spawns `semgrep scan` (`shell: false`, sanitized env, private `0o700` temp dir, `--timeout`, `--max-target-bytes`, `--metrics=off`, `--no-git-ignore`).
-6. Output JSON is parsed, local rule IDs normalized (no filesystem path leakage), file paths converted to project-relative paths, secrets redacted from `codeSnippet` and `description`, deduplicated, and committed in a Prisma transaction (`COMPLETED` or sanitized `FAILED`). Temp directories are removed in `finally`.
-
-### Gemini AI Explanation & Fix Pipeline
-
-1. User clicks **Generate explanation** or **Generate fix** in `/findings` (`aiTab=explanation|fix`).
-2. Backend checks ownership, returns `200 { cached: true }` if already completed for the current prompt version, or atomically claims a slot via `INSERT ... ON CONFLICT DO NOTHING` + `SELECT ... FOR UPDATE` and enqueues a job (`202`).
-3. `ai.worker.ts` extracts bounded line-numbered context around the flagged line (reading only the single file from the stored archive if the temp workspace was cleaned up), applies secret redaction, wraps untrusted code in clear `<untrusted_code_context>` tags, calls `@google/genai` with JSON schema output, validates with strict Zod schemas, and saves independently (`explanation` never overwrites `fix`).
-4. Frontend (`AIPanel.tsx`) starts automatic chained polling (`1s` initial check, `1.5s` interval, `90s` timeout ceiling) immediately upon `202`, stops on terminal state, shows toast notifications on completion/failure, and retains the selected AI tab across refreshes via URL query parameters.
-
----
-
-## Authentication & Authorization Architecture
-
-- **Password hashing:** `argon2id` (`memoryCost: 19_456` KiB, `timeCost: 2`, `parallelism: 1`). Timing-safe dummy verification runs when an email does not exist.
-- **Sessions:** 256-bit opaque random token in an `HttpOnly`, `SameSite=Lax`, `Secure` (in production) cookie (`securelens_session`). Only `HMAC-SHA256(SESSION_SECRET, rawToken)` is stored in `sessions`. Login rotates the session ID; logout deletes the DB row.
-- **CSRF defense:** `Origin`/`Referer` verification against `FRONTEND_URL` on all mutations plus a per-session `X-CSRF-Token` header held strictly in JavaScript memory (never `localStorage` or `sessionStorage`).
-- **Database ownership:** `Project.userId` links projects to users (`ON DELETE CASCADE`). Legacy pre-auth projects remain `user_id = NULL` so they are preserved without being silently assigned to any account, and are inaccessible to regular users.
-
----
-
-## Database Schema Overview
+## Database Schema
 
 ```mermaid
 erDiagram
@@ -191,15 +221,15 @@ erDiagram
   Scan {
     uuid id PK
     uuid project_id FK
-    enum status "PENDING|RUNNING|COMPLETED|FAILED"
+    enum status "PENDING RUNNING COMPLETED FAILED"
     int total_findings
   }
   Finding {
     uuid id PK
     uuid scan_id FK
     string rule_id
-    enum severity "ERROR|WARNING|INFO"
-    enum status "OPEN|RESOLVED|IGNORED"
+    enum severity "ERROR WARNING INFO"
+    enum status "OPEN RESOLVED IGNORED"
   }
   AIInsight {
     uuid id PK
@@ -211,147 +241,109 @@ erDiagram
   }
 ```
 
-Migrations live in `prisma/migrations/` and run non-destructively via `npm run db:migrate:deploy`.
+---
+
+## API Overview
+
+| Method         | Endpoint                       | Auth           | Purpose                                               |
+| :------------- | :----------------------------- | :------------- | :---------------------------------------------------- |
+| `GET`          | `/health`, `/api/health`       | Public         | Service health check                                  |
+| `POST`         | `/api/auth/register`           | Public         | Register account (Argon2id, rate-limited)             |
+| `POST`         | `/api/auth/login`              | Public         | Login, rotate session ID, set HttpOnly cookie         |
+| `GET`          | `/api/auth/me`                 | Session        | Current user and session-bound `csrfToken`            |
+| `POST`         | `/api/auth/logout`             | Session + CSRF | Delete server session and clear cookie                |
+| `POST` / `GET` | `/api/projects`                | Session + CSRF | Create or list authenticated user's projects          |
+| `GET`          | `/api/projects/:id`            | Session        | Project details and scan history (`404` if unowned)   |
+| `POST`         | `/api/projects/:id/scans`      | Session + CSRF | Upload `.zip` archive (`file` field), returns `202`   |
+| `GET`          | `/api/scans/:id`               | Session        | Scan status and metadata                              |
+| `GET`          | `/api/scans/:id/findings`      | Session        | Paginated findings (`severity`, `status`, `filePath`) |
+| `PATCH`        | `/api/findings/:id`            | Session + CSRF | Update finding status (`OPEN`, `RESOLVED`, `IGNORED`) |
+| `POST`         | `/api/findings/:id/ai/explain` | Session + CSRF | Return cached explanation (`200`) or enqueue (`202`)  |
+| `POST`         | `/api/findings/:id/ai/fix`     | Session + CSRF | Return cached fix (`200`) or enqueue (`202`)          |
+| `GET`          | `/api/findings/:id/ai`         | Session        | Retrieve persisted AI insights and statuses           |
+| `GET`          | `/api/dashboard/stats`         | Session        | Aggregated stats scoped to authenticated user         |
 
 ---
 
-## API Endpoint Documentation
+## Documentation & Key Files
 
-### Public Endpoints
-
-| Method | Endpoint                 | Purpose                                                                     |
-| :----- | :----------------------- | :-------------------------------------------------------------------------- |
-| `GET`  | `/health`, `/api/health` | Service health check                                                        |
-| `POST` | `/api/auth/register`     | Create user account (rate-limited, Argon2id, returns `{ user, csrfToken }`) |
-| `POST` | `/api/auth/login`        | Authenticate, rotate session ID, set HttpOnly cookie (rate-limited)         |
-
-### Authenticated Endpoints (Require Session Cookie; Mutations Require `Origin` + `X-CSRF-Token`)
-
-| Method  | Endpoint                       | Purpose                                                                   |
-| :------ | :----------------------------- | :------------------------------------------------------------------------ |
-| `GET`   | `/api/auth/me`                 | Return current user & session-bound `csrfToken`                           |
-| `POST`  | `/api/auth/logout`             | Invalidate server session and clear cookie                                |
-| `POST`  | `/api/projects`                | Create project owned by authenticated user                                |
-| `GET`   | `/api/projects`                | List authenticated user's projects with scan stats                        |
-| `GET`   | `/api/projects/:id`            | Get owned project details & scan history (`404` if unowned)               |
-| `POST`  | `/api/projects/:id/scans`      | Upload `.zip` archive (`multipart/form-data`, field `file`), return `202` |
-| `GET`   | `/api/scans/:id`               | Get owned scan status & metadata                                          |
-| `GET`   | `/api/scans/:id/findings`      | Paginated findings (`page`, `limit`, `severity`, `status`, `filePath`)    |
-| `PATCH` | `/api/findings/:id`            | Update finding status (`OPEN`, `RESOLVED`, `IGNORED`)                     |
-| `POST`  | `/api/findings/:id/ai/explain` | Return cached explanation (`200`) or enqueue generation (`202`)           |
-| `POST`  | `/api/findings/:id/ai/fix`     | Return cached fix (`200`) or enqueue generation (`202`)                   |
-| `GET`   | `/api/findings/:id/ai`         | Retrieve persisted AI insights and per-operation statuses                 |
-| `GET`   | `/api/dashboard/stats`         | Aggregated stats scoped strictly to authenticated user                    |
+- [DEPLOYMENT.md](DEPLOYMENT.md) — Oracle Cloud Always Free Ubuntu ARM64 deployment, firewall, HTTPS, backups, and restore guide
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — System design and architectural trade-offs
+- [docs/AI_DESIGN.md](docs/AI_DESIGN.md) — Prompt engineering, secret redaction, Zod schemas, and caching
+- [docs/TECHNICAL_WALKTHROUGH.md](docs/TECHNICAL_WALKTHROUGH.md) — Engineering walkthrough and evaluator Q&A
+- [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md) — Product demo storyboard
+- [docker-compose.prod.yml](docker-compose.prod.yml) — Production Docker Compose definition
+- [docker/Caddyfile](docker/Caddyfile) — Caddy reverse proxy configuration
+- [.env.production.example](.env.production.example) — Documented production environment template
 
 ---
 
-## Local Setup & Startup
+## Development Setup (For Contributors)
+
+> **Optional:** Reviewers who only want to run SecureLens should use the [Quick Start — Run with Docker](#quick-start--run-with-docker) section above instead.
 
 ### Prerequisites
 
-- **Node.js `>=20`** and **npm `>=10`**
-- **Docker** & **Docker Compose** (or local PostgreSQL 16 + Redis 7)
-- **Semgrep CLI** (`brew install semgrep` or `pipx install semgrep`)
-- **Google Gemini API key** (optional; AI endpoints return `503` if unset)
+- Node.js `>=20` and npm `>=10`
+- Docker (for `docker-compose.yml` PostgreSQL 16 + Redis 7)
+- Semgrep CLI (`brew install semgrep` or `pipx install semgrep`)
+- Optional `GEMINI_API_KEY` for live AI generation
 
-### Installation
+### Local Workflow
 
 ```bash
-git clone https://github.com/dheeraj17082005/SecureLens.git
-cd SecureLens
 npm install
 cp .env.example .env
+# Edit .env with local credentials and generate SESSION_SECRET:
+node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
+
+npm run infra:up            # Start local PostgreSQL 16 & Redis 7 on 127.0.0.1
+npm run db:generate         # Generate Prisma Client
+npm run db:migrate:deploy   # Apply SQL migrations non-destructively
+npm run build:shared        # Build shared TypeScript contracts
 ```
 
-Edit `.env` with your local credentials:
-
-- Set `DATABASE_URL`, `POSTGRES_PASSWORD`, and `REDIS_URL`.
-- Generate a strong `SESSION_SECRET`:
-  ```bash
-  node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
-  ```
-- Optionally set `GEMINI_API_KEY` and `GEMINI_MODEL` (see `.env.example` for all variables).
-
-### Start Infrastructure & Migrate Database
+Start the 4 development processes in separate terminals:
 
 ```bash
-npm run infra:up            # Starts PostgreSQL 16 & Redis 7 bound to 127.0.0.1
-npm run db:generate         # Generates Prisma Client
-npm run db:migrate:deploy   # Applies all 4 SQL migrations non-destructively
-npm run build:shared        # Builds @securelens/shared types
+npm run dev:api             # Express API      -> http://localhost:4000
+npm run dev:worker          # Semgrep Worker   -> securelens-scans queue
+npm run dev:ai-worker       # AI Worker        -> ai-explanation, ai-fix queues
+npm run dev:web             # Next.js Frontend -> http://localhost:3000
 ```
 
-### Start Services (4 terminals)
-
-```bash
-npm run dev:api             # Express API      → http://localhost:4000
-npm run dev:worker          # Semgrep Worker   → listens on securelens-scans
-npm run dev:ai-worker       # AI Worker        → listens on ai-explanation, ai-fix
-npm run dev:web             # Next.js Frontend → http://localhost:3000
-```
-
-Production build commands:
-
-```bash
-npm run build               # Builds shared, api, and web
-npm run start:worker        # Compiled scan worker
-npm run start:ai-worker     # Compiled AI worker
-```
-
----
-
-## Testing & Verification
+### Verification & Test Commands
 
 ```bash
 npm run db:validate         # Validate Prisma schema
-npm run typecheck           # Strict TypeScript check across all workspaces
+npm run typecheck           # TypeScript checks across all workspaces
 npm run lint                # ESLint across monorepo
 npm run format:check        # Prettier verification
 npm run test:api            # Unit tests (archive, Semgrep, AI redaction/prompts, API, queue)
-npm run test:integration    # Full PostgreSQL 16 + Argon2id + Semgrep + CSRF + User A/B isolation suite
+npm run test:integration    # PostgreSQL 16 + Argon2id + Semgrep + CSRF + User A/B isolation
 npm run build               # Production builds for shared, api, and web
 ```
 
-Most recent verified results on the local environment:
-
-- `npm run typecheck`, `npm run lint`, `npm run format:check`: passed (`0` errors, `0` warnings).
-- `npm run test:api`: `6/6` test files, `55/55` tests passed (including live Semgrep CLI tests and optional Gemini API smoke test).
-- `npm run test:integration`: `1/1` file, `7/7` integration tests passed against PostgreSQL 16 (unauthenticated `401` checks, Argon2id hash, duplicate email `409`, wrong password `401`, session rotation, CSRF/Origin `403`, User A end-to-end project/ZIP/Semgrep/findings/AI/stats, User B empty workspace & `404` isolation, expired session/logout `401`, login rate limit `429`).
-- `npm run build`: succeeded (`11/11` Next.js static pages generated).
-
 ---
 
-## Security Features & Known Limitations
+## Project Structure
 
-**Implemented safeguards:** Argon2id password hashing, HttpOnly/SameSite/Secure session cookies, HMAC-hashed DB tokens, Origin + `X-CSRF-Token` validation, query-level user isolation, pre-upload validation, streaming ZIP-bomb/ZIP-slip/symlink/encryption checks, `spawn(..., { shell: false })`, sanitized env + private `0o700` Semgrep temp dir, secret redaction before DB storage and before Gemini prompts, sanitized persisted errors, strict Zod validation, Helmet & Next.js security headers.
-
-**Known limitations:**
-
-- Semgrep worker currently runs on the host OS rather than inside an unprivileged, network-isolated container.
-- Rate limiting uses `express-rate-limit`'s default in-memory store (replace with Redis store for multi-instance deployments).
-- Uploaded ZIPs in `uploads/` are retained for on-demand AI context extraction and do not yet have an automated TTL cleanup job.
-- `npm audit --omit=dev` retains advisories requiring major-version upgrades (`zod`, `next`/`postcss`, `prisma`).
-- Heuristic secret redaction cannot guarantee detection of every custom or obfuscated secret format.
-
----
-
-## Deployment Status & Production Docker
-
-SecureLens includes a verified **production Docker Compose stack** ([docker-compose.prod.yml](docker-compose.prod.yml)) with multi-stage non-root images, internal-only PostgreSQL 16 & Redis 7 (authenticated), a one-shot `prisma migrate deploy` runner, persistent named volumes, heartbeat-based worker health checks, and Caddy reverse proxy for automatic HTTPS.
-
-- **Local ARM64 Docker verification:** All 8 services (`postgres`, `redis`, `migrate`, `api`, `scan-worker`, `ai-worker`, `web`, `caddy`) built and passed end-to-end testing natively on `linux/arm64` — including Semgrep `1.190.0` scanning, live Gemini explanation + fix generation, user isolation, container-recreation persistence, and clean log secret checks.
-- **Cloud deployment status:** **Not yet deployed to Oracle Cloud.** Follow the complete step-by-step guide in [DEPLOYMENT.md](DEPLOYMENT.md) for provisioning and deploying to an OCI Always Free Ubuntu ARM64 Ampere A1 VM.
-
-### Production Docker Quick Start
-
-```bash
-cp .env.production.example .env.production
-chmod 600 .env.production
-# Fill in SITE_ADDRESS, FRONTEND_URL, SESSION_SECRET, POSTGRES_PASSWORD, REDIS_PASSWORD, GEMINI_API_KEY
-docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
+```text
+securelens/
+├── apps/
+│   ├── api/                    # Express REST API, Semgrep & AI workers, custom rules, tests
+│   └── web/                    # Next.js 15 frontend (App Router, standalone output)
+├── docker/                     # Dockerfiles (api/migrator, scan-worker, ai-worker, web) & Caddyfile
+├── docs/                       # Architecture, AI design, walkthrough, demo script
+├── packages/shared/            # Shared TypeScript DTOs and enums
+├── prisma/                     # Prisma schema and 4 non-destructive SQL migrations
+├── securelens-test-project/    # Intentionally vulnerable sample fixture (fake placeholders only)
+├── docker-compose.yml          # Local dev PostgreSQL 16 & Redis 7
+├── docker-compose.prod.yml     # Production 8-service stack with Caddy
+├── DEPLOYMENT.md               # Oracle Cloud ARM64 deployment guide
+├── .env.example                # Local development env template
+└── .env.production.example     # Production Docker env template
 ```
-
-See [DEPLOYMENT.md](DEPLOYMENT.md) for firewall rules, database backup/restore commands, logs, troubleshooting, and verified ARM64 image sizes.
 
 ---
 
